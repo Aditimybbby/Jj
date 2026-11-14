@@ -216,11 +216,14 @@ def migrate_legacy():
     """
     with _lock:
         if os.path.exists(_MIGRATION_MARKER):
-            return False
+            # Older releases wrote an empty marker even when migration skipped everything.
+            with open(_MIGRATION_MARKER, encoding='utf-8') as marker:
+                if marker.read().strip():
+                    return False
         os.makedirs(USERS_DIR, exist_ok=True)
         moved = []
         try:
-            ensure_space(ADMIN_SPACE)
+            space_dir(ADMIN_SPACE)
             pairs = [
                 (os.path.join(CONFIG_DIR, 'accounts.json'), accounts_path(ADMIN_SPACE)),
                 (os.path.join(CONFIG_DIR, 'proxies.json'), proxies_path(ADMIN_SPACE)),
@@ -236,16 +239,20 @@ def migrate_legacy():
             for src, dst in pairs:
                 if not os.path.isfile(src):
                     continue
-                # never clobber a space file that already has content
-                if os.path.isfile(dst) and os.path.getsize(dst) > 2:
-                    continue
-                shutil.copy2(src, dst)
-                try:
-                    os.replace(src, src + '.migrated')
-                except OSError:
-                    pass
+                # Replace only known empty defaults; preserve populated/unknown files.
+                if os.path.isfile(dst):
+                    with open(dst, encoding='utf-8') as existing:
+                        payload = json.load(existing)
+                    field = {'accounts.json': 'accounts', 'proxies.json': 'proxies'}.get(os.path.basename(dst))
+                    if not field or payload != {field: []}:
+                        continue
+                with open(src, encoding='utf-8') as source:
+                    payload = json.load(source)
+                _write_json(dst, payload)
+                os.replace(src, src + '.migrated')
                 moved.append(os.path.basename(src))
 
+            ensure_space(ADMIN_SPACE)
             with open(_MIGRATION_MARKER, 'w', encoding='utf-8') as f:
                 f.write('\n'.join(moved))
         except Exception as exc:  # never let a migration hiccup stop the boot

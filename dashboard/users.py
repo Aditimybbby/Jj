@@ -99,12 +99,13 @@ def _read():
             data = json.load(f)
     except FileNotFoundError:
         return _empty_store()
-    except Exception:
-        return _empty_store()
+    # Fail closed: unreadable or corrupt stores must never be replaced as empty.
     if not isinstance(data, dict):
-        return _empty_store()
-    data.setdefault('keys', [])
-    data.setdefault('users', [])
+        raise ValueError('Invalid dashboard user store: expected an object')
+    for field in ('keys', 'users'):
+        if not isinstance(data.get(field), list) or not all(
+                isinstance(row, dict) for row in data[field]):
+            raise ValueError(f'Invalid dashboard user store: {field} must be a list of objects')
     return data
 
 
@@ -146,7 +147,14 @@ def generate_keys(days, count=1, note=''):
         days = 0
     if days <= 0:
         return [], 'Duration must be at least 1 day'
-    count = max(1, min(50, int(count or 1)))
+    if isinstance(count, bool) or not isinstance(count, (int, str)):
+        return [], 'Count must be an integer between 1 and 50'
+    try:
+        count = int(count)
+    except (TypeError, ValueError):
+        return [], 'Count must be an integer between 1 and 50'
+    if not 1 <= count <= 50:
+        return [], 'Count must be an integer between 1 and 50'
 
     created = []
     with _lock:
@@ -358,6 +366,7 @@ def set_password(user_id, password):
 
     def apply(user):
         user['password'] = hash_secret(password)
+        user['session_version'] = user.get('session_version', 0) + 1
         return None
     return _mutate_user(user_id, apply)
 

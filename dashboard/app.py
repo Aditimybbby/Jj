@@ -235,7 +235,9 @@ def _session_valid():
         return same_secret(session.get('auth_fp'), admin_fingerprint())
     # a user's access dies the moment the key duration runs out or the admin
     # revokes it, so re-check on every request instead of trusting the cookie
-    return dash_users.is_active(_current_user())
+    user = _current_user()
+    return (dash_users.is_active(user) and
+            session.get('session_version') == user.get('session_version', 0))
 
 
 def _reject_session():
@@ -526,6 +528,7 @@ def login():
             session['logged_in'] = True
             session['is_admin'] = False
             session['user_id'] = user['id']
+            session['session_version'] = user.get('session_version', 0)
             session.permanent = True
             csrf_token()
             clear_rate_limit(ip)
@@ -574,6 +577,7 @@ def activate():
     session['logged_in'] = True
     session['is_admin'] = False
     session['user_id'] = user['id']
+    session['session_version'] = user.get('session_version', 0)
     session.permanent = True
     csrf_token()
     state.log_command("SYS", f"Activation key redeemed by {user['email']} ({user['days']} days)", "success",
